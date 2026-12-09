@@ -37,5 +37,15 @@ def get_task(task_id: str) -> dict:
     return client().get_task(task_id)
 
 
+@server.tool()
+def set_task_status(task_id: str, status: str, note: str) -> dict:
+    """Move a task assigned to the signed-in account to another status.
+
+    status is one name: To do, Pending, In Progress, Testing Development, Testing Staging, Ready D2P, Done, Re-Open, or Hold.
+    note is required. It is the Issue/Note the status modal saves with the change, at most 5000 characters.
+    """
+    return client().set_task_status(task_id, status, note)
+
+
 def main() -> None:
     server.run()

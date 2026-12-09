@@ -1,11 +1,12 @@
 # priza-mcp
 
-stdio MCP server for PRiza (RISE CRM). Three tools:
+stdio MCP server for PRiza (RISE CRM). Four tools:
 
 | Tool                 | What it returns                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------- |
 | `list_tasks`         | Tasks assigned to the signed-in account: `id`, `title`, `start_date`, `end_date`   |
 | `get_task`           | One task, plus its comments                                                        |
+| `set_task_status`    | Moves an assigned task to one status and saves the required Issue/Note             |
 | `get_my_utilization` | Resource utilization for the signed-in account (the `/resource_utilization` modal) |
 
 Credentials and `BASE_URL` are read from `.env` inside the process. Do not `source .env` in zsh: `USERNAME` is a zsh special parameter, so the shell value wins and the file value is dropped.
@@ -128,6 +129,18 @@ get_task(task_id: str) -> dict
 
 `task_id` is the numeric id from `list_tasks`. The result includes title, project, assignee, status, priority, start, deadline, support PIC, issue/note, and comments (author, time, body).
 
+### `set_task_status`
+
+```text
+set_task_status(task_id: str, status: str, note: str) -> dict
+```
+
+Moves a task that is assigned to the signed-in account. `status` is one name from the table above (`todo` and `reopen` are accepted). `all`, an empty string, and a list of names are rejected.
+
+`note` is required. The status control does not save until the Issue/Note modal has text, so this tool sends that note with the new status. A blank note is rejected. The maximum length is 5000 characters.
+
+The result is `id`, `status`, and `issue_note`. A task assigned to someone else is rejected before the update is sent. Setting the status again, with a new note, is how a change is reversed.
+
 ### `get_my_utilization`
 
 ```text
@@ -192,7 +205,7 @@ grok mcp list
 grok mcp list-tools priza
 ```
 
-The three tools must be `list_tasks`, `get_task`, and `get_my_utilization`. Restart a Grok session that is already running so it picks up the server.
+The four tools must be `list_tasks`, `get_task`, `set_task_status`, and `get_my_utilization`. Restart a Grok session that is already running so it picks up the server.
 
 Remove: `grok mcp remove priza`.
 
@@ -235,7 +248,7 @@ asyncio.run(main())
 "
 ```
 
-`InitializeResult` uses the field `server_info`. Expected output: `priza`, then `['list_tasks', 'get_my_utilization', 'get_task']`. This handshake does not log in. Login runs when a tool is called.
+`InitializeResult` uses the field `server_info`. Expected output: `priza`, then `list_tasks`, `get_my_utilization`, `get_task`, and `set_task_status`. This handshake does not log in. Login runs when a tool is called.
 
 ## Troubleshooting
 

@@ -30,6 +30,17 @@ STATUSES = {
     "hold": "10",
 }
 OPEN_STATUSES = ("1", "7", "2", "4", "5", "6", "8", "10")
+STATUS_LABELS = {
+    "1": "To do",
+    "7": "Pending",
+    "2": "In Progress",
+    "4": "Testing Development",
+    "5": "Testing Staging",
+    "6": "Ready D2P",
+    "3": "Done",
+    "8": "Re-Open",
+    "10": "Hold",
+}
 
 
 def project_dir() -> Path:
@@ -109,6 +120,33 @@ def resolve_statuses(status: str) -> list[str]:
         if status_id not in ids:
             ids.append(status_id)
     return ids
+
+
+def one_status(status: str) -> str:
+    text = status.strip()
+    if not text or text.lower() == "all" or re.search(r"[,|]", text):
+        raise ValueError("status must be a single name")
+    found = resolve_statuses(text)
+    if len(found) != 1:
+        raise ValueError("status must be a single name")
+    return found[0]
+
+
+def clean_note(note: str) -> str:
+    text = note.strip()
+    if not text:
+        raise ValueError("note is required")
+    if len(text) > 5000:
+        raise ValueError("note must be at most 5000 characters")
+    return text
+
+
+def assignee_id(html: str) -> str:
+    tag = re.search(r'<a\b[^>]*data-act-type="assigned_to"[^>]*>', html, re.S)
+    if not tag:
+        return ""
+    found = re.search(r'\bdata-value="([^"]*)"', tag.group(0))
+    return found.group(1) if found else ""
 
 
 def parse_row(cells: list[str]) -> dict:
@@ -295,11 +333,32 @@ class Priza:
 
     def get_task(self, task_id: str) -> dict:
         self._ensure()
+        task_id = self._task_id(task_id)
+        response = self._send("POST", "/tasks/view", {"id": task_id})
+        return parse_task(task_id, response.body.decode("utf-8", "replace"))
+
+    def set_task_status(self, task_id: str, status: str, note: str) -> dict:
+        self._ensure()
+        task_id = self._task_id(task_id)
+        status_id = one_status(status)
+        note = clean_note(note)
+        html = self._send("POST", "/tasks/view", {"id": task_id}).body.decode("utf-8", "replace")
+        parse_task(task_id, html)
+        if assignee_id(html) != self.user_id:
+            raise ValueError("task is not assigned to the signed-in account")
+        data = self._post(
+            f"/tasks/update_task_info/{task_id}/status_id",
+            [("value", status_id), ("issue_note", note)],
+        )
+        if not data.get("success"):
+            raise RuntimeError(str(data.get("message") or "status update failed"))
+        return {"id": task_id, "status": STATUS_LABELS[status_id], "issue_note": note}
+
+    def _task_id(self, task_id: str) -> str:
         task_id = str(task_id).strip()
         if not task_id.isdigit():
             raise ValueError("task_id must be numeric")
-        response = self._send("POST", "/tasks/view", {"id": task_id})
-        return parse_task(task_id, response.body.decode("utf-8", "replace"))
+        return task_id
 
     def _ensure(self) -> None:
         if self.user_id and self.csrf and self.cookies:
@@ -462,7 +521,7 @@ def _demo() -> None:
     html = """
     <div class="col-md-12 mb15 task-title-left"><strong>Hello</strong></div>
     <div class="col-md-12"><strong>Project:  </strong> <a href="/projects/view/1">Alpha</a></div>
-    <a data-act-type="assigned_to">Ada</a>
+    <a data-id="9" data-value="98" data-act-type="assigned_to">Ada</a>
     <a data-act-type="status_id">To do</a>
     <a data-act-type="priority_id"><span class="badge"><i></i></span> High</a>
     <a data-act-type="start_date">01-01-2026</a><a data-act-type="start_time">08:00</a>
@@ -545,6 +604,21 @@ def _demo() -> None:
     assert resolve_statuses("") == list(OPEN_STATUSES)
     assert resolve_statuses("Done, To do") == ["3", "1"]
     assert resolve_statuses("all") == list(dict.fromkeys(STATUSES.values()))
+    assert one_status("todo") == "1"
+    assert assignee_id(html) == "98"
+    assert clean_note("  moved  ") == "moved"
+    try:
+        one_status("all")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("all is not one status")
+    try:
+        clean_note("   ")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("blank note was accepted")
 
 
 if __name__ == "__main__":
