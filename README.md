@@ -12,14 +12,41 @@ Credentials and `BASE_URL` are read from `.env` inside the process. Do not `sour
 
 ## Requirements
 
-- macOS with [uv](https://docs.astral.sh/uv/) (`/opt/homebrew/bin/uv` on this machine) and Python 3.13
-- Google Chrome installed. Login uses Scrapling `StealthySession` (`real_chrome=True`) because the sign-in form uses reCAPTCHA v3
-- A PRiza account with TOTP (Google Authenticator or equivalent). `TOTP_KEY` is the Base32 secret, not the 6-digit code
+- [uv](https://docs.astral.sh/uv/) from Astral, on macOS, Linux, or Windows. The server is started with `uvx`, which ships with that install.
+- Python 3.13. `uv` installs it when the project asks for it.
+- Google Chrome installed. Login uses Scrapling `StealthySession` (`real_chrome=True`) because the sign-in form uses reCAPTCHA v3.
+- A PRiza account with TOTP (Google Authenticator or equivalent). `TOTP_KEY` is the Base32 secret, not the 6-digit code.
+
+Install uv if `uvx` is not on `PATH`:
+
+```bash
+# macOS
+brew install uv
+```
+
+```bash
+# Linux (Debian/Ubuntu)
+apt-get install uv
+```
+
+```bash
+# Linux (Arch)
+pacman -S uv
+```
+
+```powershell
+# Windows
+winget install astral-sh.uv
+```
+
+Other systems: follow https://docs.astral.sh/uv/getting-started/installation/. Open a new shell afterward so `uvx` is on `PATH`.
 
 ## Setup
 
+`<project-dir>` below means the checkout that contains `pyproject.toml`. Commands use that token so this file does not record a machine path.
+
 ```bash
-cd /Volumes/Data/projects/infomedia/priza-mcp
+cd <project-dir>
 uv sync
 ```
 
@@ -47,9 +74,19 @@ The process reads `.env` from the current directory, then from the repo root. Fi
 
 The server speaks JSON-RPC on stdin/stdout. It stays quiet until an MCP host connects.
 
+From the checkout:
+
 ```bash
-uv run --directory /Volumes/Data/projects/infomedia/priza-mcp priza-mcp
+uvx --directory . --from . priza-mcp
 ```
+
+`<project-dir>` is required when the process is not already there (MCP hosts start in their own cwd):
+
+```bash
+uvx --directory <project-dir> --from <project-dir> priza-mcp
+```
+
+`--directory` is the checkout, so `.env` and `.session.json` resolve there. `--from` is the same checkout, because `priza-mcp` is this project, not a package on an index. On Windows the command is still `uvx` when the Astral install is on `PATH` (`uvx.exe`).
 
 The entry point is `priza-mcp = "priza_mcp:main"` in `pyproject.toml`. `main()` calls `server.run()`.
 
@@ -101,7 +138,7 @@ get_my_utilization(period: str = "") -> dict
 
 ## Global registration
 
-The commands below use an absolute `uv` path so GUI hosts (Cursor) can find it. This machine is already registered. Repeat the same command if the config is removed or the project path moves.
+Use `uvx` on `PATH`. Replace `<project-dir>` with the absolute path of the checkout on that machine. If a GUI host starts with a short `PATH` and cannot see `uvx`, set `command` to the absolute path of `uvx` (`uvx.exe` on Windows). Find it with `which uvx` or `where.exe uvx`.
 
 ### Claude Code (user scope)
 
@@ -109,7 +146,7 @@ Writes `~/.claude.json`. This is Claude Code, not the Claude Desktop app.
 
 ```bash
 claude mcp add --scope user priza -- \
-  /opt/homebrew/bin/uv run --directory /Volumes/Data/projects/infomedia/priza-mcp priza-mcp
+  uvx --directory <project-dir> --from <project-dir> priza-mcp
 ```
 
 Check:
@@ -118,7 +155,7 @@ Check:
 claude mcp get priza
 ```
 
-Expect scope **User**, command `/opt/homebrew/bin/uv`, args `run --directory …/priza-mcp priza-mcp`. A status of "folder not trusted" is the folder the CLI ran in. Open Claude Code in a trusted folder, or run `/mcp` and connect `priza`.
+Expect scope **User**, command `uvx`, args `--directory <project-dir> --from <project-dir> priza-mcp`. A status of "folder not trusted" is the folder the CLI ran in. Open Claude Code in a trusted folder, or run `/mcp` and connect `priza`.
 
 Remove: `claude mcp remove priza --scope user`.
 
@@ -128,24 +165,19 @@ Writes `[mcp_servers.priza]` in `~/.grok/config.toml`. Grok also reads `~/.curso
 
 ```bash
 grok mcp add --scope user priza -- \
-  /opt/homebrew/bin/uv run --directory /Volumes/Data/projects/infomedia/priza-mcp priza-mcp
+  uvx --directory <project-dir> --from <project-dir> priza-mcp
 ```
 
 Recorded config:
 
 ```toml
 [mcp_servers.priza]
-command = "/opt/homebrew/bin/uv"
-args = [
-    "run",
-    "--directory",
-    "/Volumes/Data/projects/infomedia/priza-mcp",
-    "priza-mcp",
-]
+command = "uvx"
+args = ["--directory", "<project-dir>", "--from", "<project-dir>", "priza-mcp"]
 enabled = true
 ```
 
-Grok's default startup timeout is 30 seconds. `uv run` against an already synced venv is fast; Chrome login happens inside the tool call, and the default tool timeout is well above 40 seconds. If a cold `uv` start still has to download packages, raise the timeout:
+Grok's default startup timeout is 30 seconds. The first `uvx` launch builds a tool environment and can take longer than that. Chrome login happens inside the tool call, and the default tool timeout is well above 40 seconds. Raise the startup timeout when the first launch still has to download packages:
 
 ```toml
 startup_timeout_sec = 120
@@ -170,13 +202,8 @@ File: `~/.cursor/mcp.json`, key `mcpServers.priza`. Leave the other servers in t
 
 ```json
 "priza": {
-  "command": "/opt/homebrew/bin/uv",
-  "args": [
-    "run",
-    "--directory",
-    "/Volumes/Data/projects/infomedia/priza-mcp",
-    "priza-mcp"
-  ]
+  "command": "uvx",
+  "args": ["--directory", "<project-dir>", "--from", "<project-dir>", "priza-mcp"]
 }
 ```
 
@@ -184,7 +211,7 @@ In Cursor: Command Palette → **MCP: Restart Servers**, or reload the window. T
 
 ## Handshake without a host
 
-From the project root, after `uv sync`:
+From the checkout, after `uv sync`:
 
 ```bash
 uv run python -c "
@@ -194,8 +221,8 @@ from mcp.client.stdio import stdio_client, StdioServerParameters
 
 async def main():
     params = StdioServerParameters(
-        command='/opt/homebrew/bin/uv',
-        args=['run', '--directory', '/Volumes/Data/projects/infomedia/priza-mcp', 'priza-mcp'],
+        command='uvx',
+        args=['--directory', '.', '--from', '.', 'priza-mcp'],
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
@@ -217,5 +244,5 @@ asyncio.run(main())
 - **403 or an empty body.** The CSRF token (`AppHelper.csrfHash`) or the `ci_session` cookie is stale. Delete `.session.json` and call the tool again. Do not commit that file.
 - **Unknown status.** Use a name from the table above, `all`, or a numeric id. Done is excluded when `status` is empty.
 - **`period` rejected.** Only `YYYY-MM`, or an empty string for the current month.
-- **The host cannot find `uv`.** Use `/opt/homebrew/bin/uv`, not `uv` from `PATH`. GUI apps often do not load the Homebrew PATH.
+- **The host cannot find `uvx`.** Install uv and open a new shell. If the host still misses it, set `command` to the absolute path of `uvx` (`uvx.exe` on Windows).
 - **`scrapling.fetchers` import fails (`curl_cffi`).** Run `uv sync` in this repo. A global Scrapling install without the `[fetchers]` extra will not work.

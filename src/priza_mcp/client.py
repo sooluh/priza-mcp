@@ -30,7 +30,22 @@ STATUSES = {
     "hold": "10",
 }
 OPEN_STATUSES = ("1", "7", "2", "4", "5", "6", "8", "10")
-ROOT = Path(__file__).resolve().parents[2]
+
+
+def project_dir() -> Path:
+    """Folder that contains this project's pyproject.toml.
+
+    uvx installs the package into its own environment, so __file__ is not the checkout.
+    uvx --directory points the process cwd at the checkout, which is where .env lives.
+    """
+    for origin in (Path.cwd(), *Path(__file__).resolve().parents):
+        manifest = origin / "pyproject.toml"
+        if manifest.is_file() and 'name = "priza-mcp"' in manifest.read_text(encoding="utf-8"):
+            return origin
+    return Path.cwd()
+
+
+ROOT = project_dir()
 SESSION_PATH = ROOT / ".session.json"
 
 _TAG = re.compile(r"<[^>]+>", re.S)
