@@ -1,0 +1,20 @@
+[project]
+name = "priza-mcp"
+version = "0.1.0"
+description = "MCP server for PRiza tasks"
+readme = "README.md"
+authors = [
+    { name = "Suluh Sulistiawan", email = "suluhs@aol.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "mcp>=2.3.0",
+    "scrapling[fetchers]>=0.5.3",
+]
+
+[project.scripts]
+priza-mcp = "priza_mcp:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
