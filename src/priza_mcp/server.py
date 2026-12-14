@@ -32,6 +32,17 @@ def get_my_utilization(period: str = "") -> dict:
 
 
 @server.tool()
+def estimate_task_points(hours: float | None = None) -> dict:
+    """Map effective effort in hours to PRiza points using the live Methodology modal.
+
+    Fetches /resource_utilization on every call and reads the Effort Point table, so a rubric change is picked up without a code change.
+    hours: effective effort in hours. Omit it to get only the current bands and rules.
+    Estimate hours from how long the work takes, or from a list of what changed. Points measure effort, not priority, urgency, or business impact. An estimate above the top band must be split into subtasks; this does not assign a point value the table does not list.
+    """
+    return client().estimate_task_points(hours)
+
+
+@server.tool()
 def get_task(task_id: str) -> dict:
     """Task detail and its comments. task_id is the numeric id from list_tasks."""
     return client().get_task(task_id)

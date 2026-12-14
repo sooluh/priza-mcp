@@ -1,6 +1,6 @@
 # priza-mcp
 
-stdio MCP server for PRiza (RISE CRM). Four tools:
+stdio MCP server for PRiza (RISE CRM). Five tools:
 
 | Tool                 | What it returns                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------- |
@@ -8,6 +8,7 @@ stdio MCP server for PRiza (RISE CRM). Four tools:
 | `get_task`           | One task, plus its comments                                                        |
 | `set_task_status`    | Moves an assigned task to one status and saves the required Issue/Note             |
 | `get_my_utilization` | Resource utilization for the signed-in account (the `/resource_utilization` modal) |
+| `estimate_task_points` | Points for an effort-hour estimate, from the live Methodology modal |
 
 Credentials and `BASE_URL` are read from `.env` inside the process. Do not `source .env` in zsh: `USERNAME` is a zsh special parameter, so the shell value wins and the file value is dropped.
 
@@ -149,6 +150,20 @@ get_my_utilization(period: str = "") -> dict
 
 `period` is `YYYY-MM`. Empty means the current month. The call uses the signed-in account (`user_id` from the session), not the whole team. Figures match the detail modal on `/resource_utilization`: capacity, workload, risks, and tasks in that period. Any other shape is rejected.
 
+### `estimate_task_points`
+
+```text
+estimate_task_points(hours: float | None = None) -> dict
+```
+
+Reads the Methodology modal on `/resource_utilization` on every call. The point bands are whatever that modal shows at that moment. They are not stored in this repo.
+
+`hours` is effective effort in hours. Omit it to get only `bands` and `rules`. Pass it after estimating how long the work takes. A list of code changes, or a judgment that the work is hard, is only useful once it has been turned into hours. The modal scores effort, not priority, urgency, or business impact.
+
+Each band is `points`, `effort` (the label from the table), and the parsed hour bounds. `rules` is the note under that table.
+
+`estimate` is `null` when `hours` is omitted. Otherwise it is `hours`, `points`, `band`, and `split`. `split` is true when the hours sit above every band. `points` is then `null`: the task has to be split into subtasks, and this tool does not invent a point value the table does not list.
+
 ## Global registration
 
 Use `uvx` on `PATH`. Replace `<project-dir>` with the absolute path of the checkout on that machine. If a GUI host starts with a short `PATH` and cannot see `uvx`, set `command` to the absolute path of `uvx` (`uvx.exe` on Windows). Find it with `which uvx` or `where.exe uvx`.
@@ -205,7 +220,7 @@ grok mcp list
 grok mcp list-tools priza
 ```
 
-The four tools must be `list_tasks`, `get_task`, `set_task_status`, and `get_my_utilization`. Restart a Grok session that is already running so it picks up the server.
+The five tools must be `list_tasks`, `get_task`, `set_task_status`, `get_my_utilization`, and `estimate_task_points`. Restart a Grok session that is already running so it picks up the server.
 
 Remove: `grok mcp remove priza`.
 
@@ -248,7 +263,7 @@ asyncio.run(main())
 "
 ```
 
-`InitializeResult` uses the field `server_info`. Expected output: `priza`, then `list_tasks`, `get_my_utilization`, `get_task`, and `set_task_status`. This handshake does not log in. Login runs when a tool is called.
+`InitializeResult` uses the field `server_info`. Expected output: `priza`, then `list_tasks`, `get_my_utilization`, `estimate_task_points`, `get_task`, and `set_task_status`. This handshake does not log in. Login runs when a tool is called.
 
 ## Troubleshooting
 
@@ -257,5 +272,6 @@ asyncio.run(main())
 - **403 or an empty body.** The CSRF token (`AppHelper.csrfHash`) or the `ci_session` cookie is stale. Delete `.session.json` and call the tool again. Do not commit that file.
 - **Unknown status.** Use a name from the table above, `all`, or a numeric id. Done is excluded when `status` is empty.
 - **`period` rejected.** Only `YYYY-MM`, or an empty string for the current month.
+- **Methodology modal was not found.** The Effort Point table is read from `/resource_utilization` on each call. A page change that removes that modal fails the call instead of reusing an old rubric.
 - **The host cannot find `uvx`.** Install uv and open a new shell. If the host still misses it, set `command` to the absolute path of `uvx` (`uvx.exe` on Windows).
 - **`scrapling.fetchers` import fails (`curl_cffi`).** Run `uv sync` in this repo. A global Scrapling install without the `[fetchers]` extra will not work.

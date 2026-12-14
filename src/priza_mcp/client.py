@@ -255,6 +255,113 @@ def shape_utilization(data: dict) -> dict:
     }
 
 
+def methodology_body(html: str) -> str:
+    start = html.find('id="methodology-modal"')
+    if start < 0:
+        raise RuntimeError("methodology modal was not found")
+    mark = re.search(r'<div\b[^>]*class="[^"]*\bmodal-body\b[^"]*"[^>]*>', html[start:])
+    if not mark:
+        raise RuntimeError("methodology modal was not found")
+    return _inner_div(html, start + mark.end())
+
+
+def _inner_div(html: str, start: int) -> str:
+    depth = 1
+    for match in re.finditer(r"<div\b|</div>", html[start:], re.I):
+        depth += -1 if match.group(0).startswith("</") else 1
+        if depth == 0:
+            return html[start : start + match.start()]
+    raise RuntimeError("methodology modal was not found")
+
+
+def _band_range(label: str) -> dict:
+    text = label.lower().replace("–", "-").replace("—", "-").replace("−", "-")
+    text = text.replace("≤", "<=").replace("≥", ">=")
+    pair = re.search(r"(>=|<=|>|<)?\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)", text)
+    if pair:
+        return {
+            "min_hours": float(pair.group(2)),
+            "max_hours": float(pair.group(3)),
+            "min_exclusive": pair.group(1) == ">",
+            "max_exclusive": False,
+        }
+    one = re.search(r"(<=|>=|<|>)\s*(\d+(?:\.\d+)?)", text)
+    if not one:
+        return {"min_hours": None, "max_hours": None, "min_exclusive": False, "max_exclusive": False}
+    op, hours = one.group(1), float(one.group(2))
+    if op == "<=":
+        return {"min_hours": 0.0, "max_hours": hours, "min_exclusive": False, "max_exclusive": False}
+    if op == "<":
+        return {"min_hours": 0.0, "max_hours": hours, "min_exclusive": False, "max_exclusive": True}
+    if op == ">=":
+        return {"min_hours": hours, "max_hours": None, "min_exclusive": False, "max_exclusive": False}
+    return {"min_hours": hours, "max_hours": None, "min_exclusive": True, "max_exclusive": False}
+
+
+def _fits(hours: float, band: dict) -> bool:
+    low, high = band["min_hours"], band["max_hours"]
+    if low is None and high is None:
+        return False
+    if low is not None and (hours <= low if band["min_exclusive"] else hours < low):
+        return False
+    if high is not None and (hours >= high if band["max_exclusive"] else hours > high):
+        return False
+    return True
+
+
+def parse_effort_rubric(html: str) -> dict:
+    """Effort-point table and the note under it, from the Methodology modal."""
+    body = methodology_body(html)
+    section = ""
+    for part in re.split(r"<h6\b[^>]*>", body, flags=re.I)[1:]:
+        title, _, rest = part.partition("</h6>")
+        title = plain(title).lower()
+        if "point" in title and ("effort" in title or section == ""):
+            section = rest
+            if "effort" in title:
+                break
+    table = re.search(r"<table\b[^>]*>([\s\S]*?)</table>", section, re.I)
+    if not table:
+        raise RuntimeError("effort point table was not found")
+    rows = []
+    for row in re.findall(r"<tr\b[^>]*>([\s\S]*?)</tr>", table.group(1), re.I):
+        cells = [plain(cell) for cell in re.findall(r"<t[dh]\b[^>]*>([\s\S]*?)</t[dh]>", row, re.I)]
+        if cells:
+            rows.append(cells)
+    if len(rows) < 2 or not any("point" in cell.lower() for cell in rows[0]):
+        raise RuntimeError("effort point table was not found")
+    header = [cell.lower() for cell in rows[0]]
+    point_at = next(i for i, cell in enumerate(header) if "point" in cell)
+    effort_at = next(i for i, _cell in enumerate(header) if i != point_at)
+    bands = []
+    for row in rows[1:]:
+        if max(point_at, effort_at) >= len(row):
+            continue
+        found = re.search(r"\d+", row[point_at])
+        if not found:
+            continue
+        effort = row[effort_at]
+        bands.append({"points": int(found.group(0)), "effort": effort, **_band_range(effort)})
+    if not bands:
+        raise RuntimeError("effort point table was not found")
+    rules = " ".join(plain(part) for part in re.findall(r"<p\b[^>]*>([\s\S]*?)</p>", section, re.I))
+    return {"bands": bands, "rules": rules}
+
+
+def score_hours(hours: float, bands: list[dict]) -> dict:
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours < 0:
+        raise ValueError("hours must be zero or greater")
+    hours = round(float(hours), 2)
+    parsed = all(band["min_hours"] is not None or band["max_hours"] is not None for band in bands)
+    if not parsed:
+        return {"hours": hours, "points": None, "band": None, "split": False}
+    for band in bands:
+        if _fits(hours, band):
+            return {"hours": hours, "points": band["points"], "band": band["effort"], "split": False}
+    ceilings = [band["max_hours"] for band in bands if band["max_hours"] is not None]
+    return {"hours": hours, "points": None, "band": None, "split": bool(ceilings) and hours > max(ceilings)}
+
+
 def parse_task(task_id: str, html: str) -> dict:
     title = re.search(r'class="col-md-12 mb15 task-title-left">\s*<strong>(.*?)</strong>', html, re.S)
     if not title:
@@ -330,6 +437,16 @@ class Priza:
         if data.get("error"):
             raise RuntimeError(str(data["error"]))
         return shape_utilization(data)
+
+    def estimate_task_points(self, hours: float | None = None) -> dict:
+        # ponytail: refetch every call. One GET, and a rubric edit shows up without a release.
+        self._ensure()
+        response = self._send("GET", "/resource_utilization")
+        if response.status != 200 or "signin" in response.url:
+            raise RuntimeError("resource utilization page was not accepted")
+        rubric = parse_effort_rubric(response.body.decode("utf-8", "replace"))
+        rubric["estimate"] = None if hours is None else score_hours(hours, rubric["bands"])
+        return rubric
 
     def get_task(self, task_id: str) -> dict:
         self._ensure()
@@ -607,6 +724,39 @@ def _demo() -> None:
     assert one_status("todo") == "1"
     assert assignee_id(html) == "98"
     assert clean_note("  moved  ") == "moved"
+    rubric = parse_effort_rubric(
+        """
+        <div id="methodology-modal">
+          <div class="modal-body">
+            <h6>Effort Point Definition</h6>
+            <table>
+              <tr><th>Points</th><th>Effective Effort Estimate</th></tr>
+              <tr><td>1</td><td>≤ 2 jam</td></tr>
+              <tr><td>2</td><td>&gt; 2 – 4 jam</td></tr>
+              <tr><td>5</td><td>&gt; 8 – 10 jam</td></tr>
+            </table>
+            <p>Harus dipecah. Bukan priority.</p>
+            <h6>Capacity Calculation</h6>
+            <table><tr><th>Formula</th></tr><tr><td>Hours / 2</td></tr></table>
+          </div>
+        </div>
+        """
+    )
+    assert [band["points"] for band in rubric["bands"]] == [1, 2, 5]
+    assert rubric["bands"][1]["min_exclusive"] is True
+    assert "priority" in rubric["rules"]
+    assert "Hours / 2" not in rubric["rules"]
+    assert score_hours(2, rubric["bands"])["points"] == 1
+    assert score_hours(2.01, rubric["bands"])["points"] == 2
+    assert score_hours(10, rubric["bands"]) == {"hours": 10.0, "points": 5, "band": "> 8 – 10 jam", "split": False}
+    assert score_hours(10.01, rubric["bands"])["split"] is True
+    assert score_hours(0, rubric["bands"])["points"] == 1
+    try:
+        parse_effort_rubric("<div>nope</div>")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("missing modal was accepted")
     try:
         one_status("all")
     except ValueError:
